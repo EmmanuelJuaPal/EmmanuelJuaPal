@@ -1,0 +1,84 @@
+library(readxl)
+library(dplyr)
+library(ggplot2)
+library(scales)
+
+# ------------------------------------------------------------
+# 1. Leer archivo y asegurar columnas numéricas / factores
+# ------------------------------------------------------------
+datos <- read_excel("C:/Doctorado/Cytokine_production.xlsx") %>%
+  mutate(
+    Percent_positive = as.numeric(Percent_positive),
+    MFI              = as.numeric(MFI),
+    Condition        = factor(Condition, levels = c("Unstimulated", "LPS", "PMA")),
+    Monocyte_type    = factor(Monocyte_type,
+                              levels = c("Total_Monocytes", "CD14+CD16-",
+                                         "CD14+CD16+", "CD14-CD16+")),
+    Group            = factor(Group, levels = c("CVIDco", "CVID", "HD"))
+  )
+
+# ------------------------------------------------------------
+# 2. Z-score de la MFI por citocina DENTRO de cada condición
+#    (cada citocina se compara solo contra los datos de su
+#     misma condición: Unstimulated, LPS o PMA)
+# ------------------------------------------------------------
+datos_norm <- datos %>%
+  group_by(Cytokine, Condition) %>%
+  mutate(MFI_z = (MFI - mean(MFI, na.rm = TRUE)) / sd(MFI, na.rm = TRUE)) %>%
+  ungroup()
+
+# ------------------------------------------------------------
+# 3. Promediar para tener un círculo por combinación
+# ------------------------------------------------------------
+datos_plot <- datos_norm %>%
+  group_by(Group, Monocyte_type, Condition, Cytokine) %>%
+  summarise(
+    Percent_positive = mean(Percent_positive, na.rm = TRUE),
+    MFI_z            = mean(MFI_z, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# ------------------------------------------------------------
+# 4. (Opcional) Reescalar a [-1, 1] sin saturar
+#    TRUE  = el valor más extremo de cada citocina/condición llega
+#            a ±1 y el resto queda proporcional (ya no es z-score
+#            estricto; descríbelo así en métodos).
+#    FALSE = se conserva el z-score y se limita la escala a ±1 con squish.
+# ------------------------------------------------------------
+reescalar <- FALSE
+
+if (reescalar) {
+  datos_plot <- datos_plot %>%
+    group_by(Cytokine, Condition) %>%
+    mutate(MFI_z = MFI_z / max(abs(MFI_z), na.rm = TRUE)) %>%
+    ungroup()
+}
+
+# ------------------------------------------------------------
+# 5. Bubble plot
+# ------------------------------------------------------------
+p <- ggplot(datos_plot,
+            aes(x = Cytokine, y = Group, size = Percent_positive, color = MFI_z)) +
+  geom_point(alpha = 0.85) +
+  facet_grid(Monocyte_type ~ Condition,
+             labeller = labeller(Monocyte_type = label_wrap_gen(width = 10))) +
+  scale_size(range = c(3, 12), limits = c(0, 100)) +
+  scale_color_gradient2(
+    low = "blue", mid = "white", high = "red", midpoint = 0,
+    limits = c(-1, 1), oob = squish,
+    breaks = c(-1, -0.5, 0, 0.5, 1),
+    labels = c("\u2264 -1", "-0.5", "0", "0.5", "\u2265 1")
+  ) +
+  theme_bw(base_size = 14) +
+  theme(
+    axis.text.x  = element_text(angle = 45, hjust = 1),
+    strip.text.x = element_text(size = 12, face = "bold"), angle = -90)
+    strip.text.y = element_text(size = 10, face = "bold", angle = -90)
+  ) +
+  labs(
+    title = "Cytokine production in monocytes",
+    x     = "Cytokine",
+    y     = "Group",
+    size  = "% positive",
+    color = if (reescalar) "MFI (scaled, by condition)" else "MFI (z-score)"
+  )
